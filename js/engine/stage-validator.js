@@ -3,6 +3,18 @@ import { normalizeExpression } from '../math/expression-simplifier.js';
 export const edgeKey = edge => `${edge.from}->${edge.to}`;
 export const pathKey = path => Array.isArray(path) ? path.join('>') : String(path);
 
+export function roundStageRange(round) {
+  const fallbackStart = round.graph ? 0 : 4;
+  const start = Math.max(0, Math.min(4, round.stageStart ?? fallbackStart));
+  const end = Math.max(start, Math.min(4, round.stageEnd ?? 4));
+  return { start, end };
+}
+
+export function roundIncludesStage(round, stage) {
+  const { start, end } = roundStageRange(round);
+  return stage >= start && stage <= end;
+}
+
 function normalized(value) {
   return normalizeExpression(String(value ?? ''));
 }

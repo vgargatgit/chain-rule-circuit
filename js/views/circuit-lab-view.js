@@ -6,6 +6,7 @@ import {
   edgeKey,
   expectedSerialFactors,
   pathKey,
+  roundStageRange,
   stageReadiness
 } from '../engine/stage-validator.js';
 
@@ -47,24 +48,30 @@ function levelSidebar(current, completed, onSelect) {
 
 function stageTabs(round, partial, stage, onStage) {
   const currentStatus = stageReadiness(round, partial, stage);
-  return el('div', { className:'stage-tabs', role:'tablist', 'aria-label':'Round stages' },
-    STAGES.map((item, index) => {
-      const readiness = stageReadiness(round, partial, index);
-      const unlocked = index <= stage || (index === stage + 1 && currentStatus.complete);
-      const done = index < stage && readiness.complete;
-      return el('button', {
-        className:`stage-tab ${index === stage ? 'active' : ''} ${done ? 'done' : ''}`,
-        role:'tab',
-        'aria-selected':String(index === stage),
-        'aria-controls':'stage-control-panel',
-        disabled:!unlocked,
-        onClick:() => onStage(index),
-        title:unlocked ? `Open ${item.name} stage` : `Complete ${STAGES[Math.max(0, index - 1)].name} first`
-      },
-      el('span', { className:'stage-tab-number', text:done ? '✓' : String(index + 1) }),
-      el('span', { text:item.short })
-      );
-    })
+  const { start, end } = roundStageRange(round);
+  const focusedStyle = start !== 0 || end !== 4
+    ? `grid-template-columns:repeat(${end - start + 1}, minmax(0, 1fr))`
+    : null;
+  return el('div', { className:'stage-tabs', role:'tablist', 'aria-label':'Round stages', style:focusedStyle },
+    STAGES.map((item, index) => ({ item, index }))
+      .filter(({ index }) => index >= start && index <= end)
+      .map(({ item, index }) => {
+        const readiness = stageReadiness(round, partial, index);
+        const unlocked = index <= stage || (index === stage + 1 && currentStatus.complete);
+        const done = index < stage && readiness.complete;
+        return el('button', {
+          className:`stage-tab ${index === stage ? 'active' : ''} ${done ? 'done' : ''}`,
+          role:'tab',
+          'aria-selected':String(index === stage),
+          'aria-controls':'stage-control-panel',
+          disabled:!unlocked,
+          onClick:() => onStage(index),
+          title:unlocked ? `Open ${item.name} stage` : `Complete ${STAGES[Math.max(0, index - 1)].name} first`
+        },
+        el('span', { className:'stage-tab-number', text:done ? '✓' : String(index + 1) }),
+        el('span', { text:item.short })
+        );
+      })
   );
 }
 
@@ -362,6 +369,17 @@ function resultChecklist(result) {
   return el('ul', {}, Object.entries(result.checks).map(([key, value]) => el('li', { text:`${value ? '✓' : '○'} ${labels[key] ?? key}` })));
 }
 
+function resultFeedback(round, result) {
+  if (!result) return null;
+  return el('div', { className:`card feedback ${result.allCorrect ? 'good' : 'bad'}`, role:'status' },
+    el('h3', { text:result.allCorrect ? 'Circuit complete' : 'First circuit fault located' }),
+    el('p', { text:result.feedback }),
+    resultChecklist(result),
+    el('p', { text:result.allCorrect ? round.explanation : `Diagnostic category: ${result.misconception?.replaceAll('-', ' ') ?? 'incomplete reasoning'}. Repair that stage and retry.` }),
+    result.score ? el('span', { className:'feedback-score', text:`${result.score.total} signal points` }) : null
+  );
+}
+
 function propagationPanel(round, partial, onPatch, onSubmit, onHint, result) {
   const finalInput = el('input', {
     value:partial.finalAnswer ?? '',
@@ -435,15 +453,7 @@ function propagationPanel(round, partial, onPatch, onSubmit, onHint, result) {
     )
   );
 
-  if (result) {
-    panel.append(el('div', { className:`card feedback ${result.allCorrect ? 'good' : 'bad'}`, role:'status' },
-      el('h3', { text:result.allCorrect ? 'Circuit complete' : 'First circuit fault located' }),
-      el('p', { text:result.feedback }),
-      resultChecklist(result),
-      el('p', { text:result.allCorrect ? round.explanation : `Diagnostic category: ${result.misconception?.replaceAll('-', ' ') ?? 'incomplete reasoning'}. Repair that stage and retry.` }),
-      result.score ? el('span', { className:'feedback-score', text:`${result.score.total} signal points` }) : null
-    ));
-  }
+  if (result) panel.append(resultFeedback(round, result));
   return panel;
 }
 
@@ -477,6 +487,10 @@ function shapeWorkbench(round) {
 }
 
 function missionCard(round, onMode) {
+  const { start, end } = roundStageRange(round);
+  const focusBadge = start !== 0 || end !== 4
+    ? `${STAGES[start].name} focus`
+    : null;
   return el('section', { className:'card mission-card' },
     el('div', { className:'mission-top' },
       el('div', { className:'mission-title-row' },
@@ -490,7 +504,7 @@ function missionCard(round, onMode) {
       ),
       el('div', { className:'mission-meta' },
         el('span', { className:'badge info', text:'Numerator layout' }),
-        el('span', { className:'badge', text:round.taskType === 'shape' ? 'Shape round' : round.taskType === 'matrix' ? 'Matrix round' : 'Graph round' })
+        el('span', { className:'badge', text:focusBadge ?? (round.taskType === 'shape' ? 'Shape round' : round.taskType === 'matrix' ? 'Matrix round' : 'Graph round') })
       )
     ),
     el('div', { className:'assignment-expression equation', text:`\\[${round.expression}\\]` }),
@@ -567,16 +581,25 @@ export function createCircuitLabView({
           : propagationPanel(round, partial, onPatch, onSubmit, onHint, result);
 
   const status = stageReadiness(round, partial, stage);
+  const { start, end } = roundStageRange(round);
+  const focused = start !== 0 || end !== 4;
+  const focusPosition = stage - start + 1;
+  const focusLength = end - start + 1;
   const consoleCard = el('section', { className:'card console-card' },
-    el('div', { className:'console-card-head' }, el('span', { className:'kicker', text:`Stage ${stage + 1} of 5` }), el('h2', { text:STAGES[stage].name })),
+    el('div', { className:'console-card-head' }, el('span', { className:'kicker', text:focused ? `Guided focus ${focusPosition} of ${focusLength} · Stage ${stage + 1}` : `Stage ${stage + 1} of 5` }), el('h2', { text:STAGES[stage].name })),
     stageTabs(round, partial, stage, onStage),
     stageProgress(round, partial, stage),
     currentPanel
   );
-  if (stage < 4) {
+  if (result && stage < 4) consoleCard.append(resultFeedback(round, result));
+  if (stage < end) {
     consoleCard.append(el('div', { className:'console-navigation' },
-      el('button', { className:'btn secondary', disabled:stage === 0, onClick:() => onStage(stage - 1), text:'← Previous' }),
+      el('button', { className:'btn secondary', disabled:stage === start, onClick:() => onStage(stage - 1), text:'← Previous' }),
       el('button', { className:'btn accent', disabled:!status.complete, onClick:() => onStage(stage + 1), text:status.complete ? 'Next stage →' : 'Complete stage' })
+    ));
+  } else if (end < 4) {
+    consoleCard.append(el('div', { className:'console-navigation' },
+      el('button', { className:'btn accent', disabled:!status.complete || result?.allCorrect, onClick:onSubmit, text:result?.allCorrect ? 'Focused stage complete ✓' : status.complete ? 'Complete focused stage' : 'Complete stage' })
     ));
   }
   consoleArea.append(consoleCard);

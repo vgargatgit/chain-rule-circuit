@@ -1,6 +1,38 @@
 import { gameState } from '../state.js';
 import { saveState } from '../storage.js';
 import { recordMastery } from './mastery.js';
+import { edgeKey, expectedConnections, roundStageRange } from './stage-validator.js';
+
+function emptyPartial() {
+  return {
+    assignments:[],
+    connections:[],
+    derivatives:[],
+    derivativeMap:{},
+    paths:[],
+    pathProducts:{},
+    factorOrder:[],
+    productBuilt:false,
+    accumulated:false,
+    injectedGradient:false,
+    finalAnswer:'',
+    explanation:''
+  };
+}
+
+export function prerequisitePartial(round) {
+  const { start } = roundStageRange(round);
+  const partial = {};
+  if (start > 0) partial.assignments = [...(round.assignments ?? [])];
+  if (start > 1) partial.connections = expectedConnections(round);
+  if (start > 2) {
+    const edges = round.graph?.edges ?? [];
+    partial.derivatives = edges.map(edge => edge.localDerivative.expression);
+    partial.derivativeMap = Object.fromEntries(edges.map(edge => [edgeKey(edge), edge.localDerivative.expression]));
+  }
+  if (start > 3) partial.paths = (round.expectedPaths ?? []).map(path => [...path]);
+  return partial;
+}
 
 export class GameEngine {
   constructor(rootState) {
@@ -9,6 +41,7 @@ export class GameEngine {
   }
 
   beginRound(round) {
+    const { start } = roundStageRange(round);
     this.game.currentRound = {
       id:round.id,
       seed:round.seed ?? null,
@@ -16,23 +49,30 @@ export class GameEngine {
       attempts:0,
       hintsUsed:0,
       recordedHintsUsed:0,
-      stage:0,
-      partial:{
-        assignments:[],
-        connections:[],
-        derivatives:[],
-        derivativeMap:{},
-        paths:[],
-        pathProducts:{},
-        factorOrder:[],
-        productBuilt:false,
-        accumulated:false,
-        injectedGradient:false,
-        finalAnswer:'',
-        explanation:''
-      }
+      stage:start,
+      partial:{ ...emptyPartial(), ...prerequisitePartial(round) }
     };
     this.game.progress.currentLevel = round.level;
+    saveState(this.rootState);
+  }
+
+  resumeRound(round) {
+    const current = this.game.currentRound;
+    if (!current) return;
+    const previousRange = roundStageRange(current.round ?? round);
+    const { start, end } = roundStageRange(round);
+    const scopeChanged = previousRange.start !== start || previousRange.end !== end;
+    current.round = round;
+    current.stage = Math.max(start, Math.min(end, current.stage ?? start));
+    current.partial = {
+      ...emptyPartial(),
+      ...(current.partial ?? {}),
+      ...prerequisitePartial(round)
+    };
+    if (scopeChanged) {
+      delete current.lastResult;
+      delete current.lastScore;
+    }
     saveState(this.rootState);
   }
 

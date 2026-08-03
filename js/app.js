@@ -7,7 +7,7 @@ import { GameEngine } from './engine/game-engine.js';
 import { validateRound } from './engine/answer-validator.js';
 import { calculateScore } from './engine/scoring.js';
 import { generateRound } from './engine/question-generator.js';
-import { stageReadiness } from './engine/stage-validator.js';
+import { roundStageRange, stageReadiness } from './engine/stage-validator.js';
 import { createWelcomeView } from './views/welcome-view.js';
 import { createTutorialView } from './views/tutorial-view.js';
 import { createCircuitLabView } from './views/circuit-lab-view.js';
@@ -29,7 +29,12 @@ const ui = {
 
 function currentRound() {
   if (ui.round) return ui.round;
-  if (game.currentRound?.round) return game.currentRound.round;
+  if (game.currentRound?.round) {
+    const stored = game.currentRound.round;
+    return stored.mode === 'guided'
+      ? roundForLevel(stored.level, 'guided')
+      : stored;
+  }
   const id = game.currentRound?.id;
   if (id) {
     const base = roundForLevel(game.progress.currentLevel);
@@ -39,7 +44,7 @@ function currentRound() {
 }
 
 function setInitialStage(round) {
-  ui.stage = round.graph ? 0 : 4;
+  ui.stage = roundStageRange(round).start;
   if (game.currentRound) game.currentRound.stage = ui.stage;
   saveState(rootState);
 }
@@ -68,7 +73,8 @@ function openMode(mode) {
 
 function continueRound() {
   ui.round = currentRound();
-  ui.stage = game.currentRound?.stage ?? (ui.round.graph ? 0 : 4);
+  engine.resumeRound(ui.round);
+  ui.stage = game.currentRound?.stage ?? roundStageRange(ui.round).start;
   ui.view = 'game';
   ui.result = game.currentRound?.lastResult ? {
     ...game.currentRound.lastResult,
@@ -85,8 +91,8 @@ function patchPartial(patch) {
 
 function moveStage(stage) {
   const round = currentRound();
-  let target = Math.max(0, Math.min(4, stage));
-  if (!round.graph && target < 4) target = 4;
+  const { start, end } = roundStageRange(round);
+  const target = Math.max(start, Math.min(end, stage));
 
   if (target > ui.stage) {
     const readiness = stageReadiness(round, game.currentRound?.partial ?? {}, ui.stage);

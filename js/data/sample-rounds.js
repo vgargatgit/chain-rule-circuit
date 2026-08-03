@@ -386,6 +386,7 @@ export const ROUND_BY_ID = Object.fromEntries(SAMPLE_ROUNDS.map(round => [round.
 const CUSTOM_LEVELS = {
   1: {
     base: 0,
+    guidedStages: [0, 0],
     title: 'Split the Expression',
     taskType: 'decomposition',
     expression: 'y=(x+1)^2',
@@ -404,8 +405,9 @@ const CUSTOM_LEVELS = {
     expectedProduct: ['2u', '1'],
     explanation: 'The inner add-one operation becomes u, then the square operation maps u to y.'
   },
-  2: { base: 0, title: 'Build the Forward Circuit', taskType: 'graph' },
-  3: { base: 0, title: 'Label Local Derivatives', taskType: 'local' },
+  2: { base: 0, guidedStages: [1, 1], title: 'Build the Forward Circuit', scenarioTitle: 'Shared circuit · pass 1 of 3: topology', taskType: 'graph' },
+  3: { base: 0, guidedStages: [2, 2], title: 'Label Local Derivatives', scenarioTitle: 'Shared circuit · pass 2 of 3: local sensitivities', taskType: 'local' },
+  4: { guidedStages: [3, 4], scenarioTitle: 'Shared circuit · pass 3 of 3: chain product' },
   6: {
     base: 1,
     title: 'Replace Intermediate Variables',
@@ -503,6 +505,11 @@ export function roundForLevel(level, mode = 'guided') {
     mode
   };
   delete round.base;
+  delete round.guidedStages;
+
+  if (mode === 'guided' && custom?.guidedStages) {
+    [round.stageStart, round.stageEnd] = custom.guidedStages;
+  }
 
   if (mode === 'repair') {
     round.taskType = 'repair';

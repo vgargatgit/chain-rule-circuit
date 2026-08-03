@@ -1,7 +1,7 @@
 import { equivalentExpression, normalizeExpression } from '../math/expression-simplifier.js';
 import { validateChainShapes, multiplyMatrices } from '../math/shape-model.js';
 import { MISCONCEPTIONS } from '../data/misconceptions.js';
-import { accumulationIsCorrect, connectionsAreCorrect, decompositionIsCorrect, incomingGradientIsCorrect, localDerivativesAreCorrect, pathProductsAreCorrect, pathsAreCorrect } from './stage-validator.js';
+import { accumulationIsCorrect, connectionsAreCorrect, decompositionIsCorrect, incomingGradientIsCorrect, localDerivativesAreCorrect, pathProductsAreCorrect, pathsAreCorrect, roundIncludesStage } from './stage-validator.js';
 
 function detectMisconception(round, answer) {
   const value = normalizeExpression(answer);
@@ -35,20 +35,23 @@ export function validateFinalAnswer(round, answer) {
 }
 
 function firstCircuitFault(round, checks, final) {
-  if (!checks.decomposition) return 'decomposition-mismatch';
-  if (!checks.graphConnections) return 'graph-connection';
-  if (!checks.localDerivatives) return 'wrong-local';
-  if (!checks.pathDetection) return 'missing-path';
-  if (!checks.pathMultiplication) return (round.expectedPaths?.length ?? 0) > 1 ? 'premature-addition' : 'factor-order';
-  if (!checks.accumulation) return 'accumulation-missing';
-  if (!checks.incomingGradient) return 'incoming-omitted';
+  if (checks.decomposition === false) return 'decomposition-mismatch';
+  if (checks.graphConnections === false) return 'graph-connection';
+  if (checks.localDerivatives === false) return 'wrong-local';
+  if (checks.pathDetection === false) return 'missing-path';
+  if (checks.pathMultiplication === false) return (round.expectedPaths?.length ?? 0) > 1 ? 'premature-addition' : 'factor-order';
+  if (checks.accumulation === false) return 'accumulation-missing';
+  if (checks.incomingGradient === false) return 'incoming-omitted';
   return final.misconception;
 }
 
 export function validateRound(round, submission) {
-  const final = validateFinalAnswer(round, submission.finalAnswer ?? '');
+  const requiresPropagation = roundIncludesStage(round, 4);
+  const final = requiresPropagation
+    ? validateFinalAnswer(round, submission.finalAnswer ?? '')
+    : { correct:true, misconception:null };
   const hasGraph = Boolean(round.graph);
-  const checks = {
+  const allChecks = {
     decomposition:hasGraph ? decompositionIsCorrect(round, submission) : true,
     graphConnections:hasGraph ? connectionsAreCorrect(round, submission) : true,
     localDerivatives:hasGraph ? localDerivativesAreCorrect(round, submission) : true,
@@ -57,32 +60,63 @@ export function validateRound(round, submission) {
     accumulation:accumulationIsCorrect(round, submission),
     incomingGradient:incomingGradientIsCorrect(round, submission)
   };
+  const checkStages = {
+    decomposition:0,
+    graphConnections:1,
+    localDerivatives:2,
+    pathDetection:3,
+    pathMultiplication:4,
+    accumulation:4,
+    incomingGradient:4
+  };
+  const checks = Object.fromEntries(
+    Object.entries(allChecks).filter(([key]) => roundIncludesStage(round, checkStages[key]))
+  );
 
-  const stages = {
-    decomposition:checks.decomposition ? 1 : .25,
+  const allStageScores = {
+    decomposition:allChecks.decomposition ? 1 : .25,
     graphNodes:1,
-    graphConnections:checks.graphConnections ? 1 : 0,
+    graphConnections:allChecks.graphConnections ? 1 : 0,
     forwardValues:hasGraph ? .7 : 1,
-    localDerivatives:checks.localDerivatives ? 1 : 0,
+    localDerivatives:allChecks.localDerivatives ? 1 : 0,
     shapes:round.taskType === 'shape' ? (final.correct ? 1 : 0) : 1,
-    pathDetection:checks.pathDetection ? 1 : 0,
-    pathMultiplication:checks.pathMultiplication ? 1 : 0,
-    accumulation:checks.accumulation ? 1 : 0,
-    incomingGradient:checks.incomingGradient ? 1 : 0,
+    pathDetection:allChecks.pathDetection ? 1 : 0,
+    pathMultiplication:allChecks.pathMultiplication ? 1 : 0,
+    accumulation:allChecks.accumulation ? 1 : 0,
+    incomingGradient:allChecks.incomingGradient ? 1 : 0,
     finalDerivative:final.correct ? 1 : 0,
     explanation:submission.explanation?.trim() ? 1 : .5
   };
+  const scoreStages = {
+    decomposition:0,
+    graphNodes:1,
+    graphConnections:1,
+    forwardValues:1,
+    localDerivatives:2,
+    pathDetection:3,
+    shapes:4,
+    pathMultiplication:4,
+    accumulation:4,
+    incomingGradient:4,
+    finalDerivative:4,
+    explanation:4
+  };
+  const stages = Object.fromEntries(
+    Object.entries(allStageScores).filter(([key]) => roundIncludesStage(round, scoreStages[key]))
+  );
 
   const allStructuralChecks = Object.values(checks).every(Boolean);
   const allCorrect = final.correct && allStructuralChecks;
   const misconception = allCorrect ? null : firstCircuitFault(round, checks, final);
   return {
     allCorrect,
-    finalCorrect:final.correct,
-    pathsCorrect:checks.pathDetection,
+    finalCorrect:requiresPropagation ? final.correct : null,
+    pathsCorrect:checks.pathDetection ?? true,
     checks,
     stages,
     misconception,
-    feedback:allCorrect ? 'Every stage is connected correctly.' : MISCONCEPTIONS[misconception]
+    feedback:allCorrect
+      ? (requiresPropagation ? 'Every required stage is connected correctly.' : 'Focused stage verified.')
+      : MISCONCEPTIONS[misconception]
   };
 }
